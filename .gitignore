@@ -1,0 +1,143 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+*.manifest
+*.spec
+pip-log.txt
+pip-delete-this-directory.txt
+.venv
+venv/
+ENV/
+env/
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.hypothesis/
+
+# AWS Lambda RIE
+.aws-sam/
+
+# Docker
+*.dockerfile.bak
+docker-compose.override.yml
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+credentials.json
+
+# Secrets & sensitive data
+secrets/
+config/local/
+*.secret
+.aws/credentials
+
+# Terraform state
+*.tfstate
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+crash.log
+crash.*.log
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.out
+
+# Testing
+test-output/
+.pytest_cache/
+junit/
+coverage/
+
+# Schema Registry local cache
+schema-cache/
+
+# EFS mount points (local dev)
+efs-mount/
+
+# Streamlit
+.streamlit/secrets.toml
+
+# Jupyter Notebooks
+.ipynb_checkpoints/
+*.ipynb
+
+# Data files (local testing only)
+data/raw/*.csv
+data/raw/*.json
+data/raw/*.parquet
+data/bronze/*.parquet
+data/silver/*.parquet
+
+# Keep structure folders but not content
+!data/raw/.gitkeep
+!data/bronze/.gitkeep
+!data/silver/.gitkeep
+
+# Lambda deployment packages
+*.zip
+lambda-layer-*.zip
+
+# Node modules (if any Node.js tooling)
+node_modules/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# CloudFormation packaged templates
+packaged.yaml
+packaged.json
+
+# SAM build artifacts
+.aws-sam/
+
+# Debezium offsets (local)
+debezium-offsets/
+connect.offsets
+
+# Redis dumps (local)
+dump.rdb
+
+# GitHub Actions artifacts
+.github/workflows/*.env
+
+.claude/settings.json

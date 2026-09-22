@@ -61,8 +61,12 @@ def generate_ticket_batch(start_seq: int, batch_size: int, customer_ids: list, a
         priority = random.choice(PRIORITY_LEVELS)
         channel = random.choice(TICKET_CHANNELS)
 
-        # 60% chance the ticket is resolved, 40% unresolved
-        is_resolved = random.random() < 0.6
+        # Unassigned tickets must remain unresolved
+        if agent_id is None:
+            is_resolved = False
+        else:
+            is_resolved = random.random() < 0.6
+
         if is_resolved:
             status = random.choice(TICKET_STATUSES_RESOLVED)
             # Submission date in the past 30 days

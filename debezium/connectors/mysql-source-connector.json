@@ -1,0 +1,49 @@
+{
+  "name": "mysql-incident-intelligence-source",
+  "config": {
+    "connector.class": "io.debezium.connector.mysql.MySqlConnector",
+    "tasks.max": "1",
+
+    "database.hostname": "${env:MYSQL_HOST}",
+    "database.port": "${env:MYSQL_PORT}",
+    "database.user": "${env:MYSQL_USER}",
+    "database.password": "${env:MYSQL_PASSWORD}",
+    "database.server.id": "184054",
+    "topic.prefix": "incident_intelligence",
+
+    "database.include.list": "incident_intelligence",
+    "table.include.list": "incident_intelligence.customers,incident_intelligence.agents,incident_intelligence.tickets",
+
+    "schema.history.internal.kafka.bootstrap.servers": "${env:KAFKA_BOOTSTRAP_SERVERS}",
+    "schema.history.internal.kafka.topic": "schema-changes.incident_intelligence",
+
+    "schema.history.internal.producer.security.protocol": "SSL",
+    "schema.history.internal.producer.ssl.truststore.location": "/etc/kafka/secrets/kafka.truststore.jks",
+    "schema.history.internal.producer.ssl.truststore.password": "${env:KAFKA_TRUSTSTORE_PASSWORD}",
+    "schema.history.internal.producer.ssl.keystore.location": "/etc/kafka/secrets/kafka.keystore.jks",
+    "schema.history.internal.producer.ssl.keystore.password": "${env:KAFKA_KEYSTORE_PASSWORD}",
+    "schema.history.internal.producer.ssl.key.password": "${env:KAFKA_KEY_PASSWORD}",
+
+    "schema.history.internal.consumer.security.protocol": "SSL",
+    "schema.history.internal.consumer.ssl.truststore.location": "/etc/kafka/secrets/kafka.truststore.jks",
+    "schema.history.internal.consumer.ssl.truststore.password": "${env:KAFKA_TRUSTSTORE_PASSWORD}",
+    "schema.history.internal.consumer.ssl.keystore.location": "/etc/kafka/secrets/kafka.keystore.jks",
+    "schema.history.internal.consumer.ssl.keystore.password": "${env:KAFKA_KEYSTORE_PASSWORD}",
+    "schema.history.internal.consumer.ssl.key.password": "${env:KAFKA_KEY_PASSWORD}",
+
+    "database.ssl.mode": "required",
+    "database.ssl.truststore": "/kafka/connect/mysql.truststore.jks",
+    "database.ssl.truststore.password": "${env:MYSQL_SSL_TRUSTSTORE_PASSWORD}",
+
+    "key.converter": "io.confluent.connect.avro.AvroConverter",
+    "key.converter.schema.registry.url": "${env:SCHEMA_REGISTRY_URL}",
+    "value.converter": "io.confluent.connect.avro.AvroConverter",
+    "value.converter.schema.registry.url": "${env:SCHEMA_REGISTRY_URL}",
+
+    "include.schema.changes": "true",
+    "snapshot.mode": "initial",
+    "tombstones.on.delete": "true",
+    "time.precision.mode": "connect",
+    "decimal.handling.mode": "double"
+  }
+}

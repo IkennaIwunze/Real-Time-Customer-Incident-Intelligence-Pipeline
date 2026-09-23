@@ -141,4 +141,7 @@ dump.rdb
 .github/workflows/*.env
 
 .claude/settings.json
+
 ca.pem
+kafka_certs/
+mysql_certs/

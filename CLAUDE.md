@@ -1,5 +1,11 @@
 # Real-Time Customer Incident Intelligence Pipeline
 
+## Development Workflow & Code Conventions
+- **File Edits & Writes:** All edits and writes to files require explicit user approval before execution. Never assume consent from prior conversations.
+
+- **No Hardcoded Credentials:** Never hardcode credentials, API keys, passwords, or sensitive values in code. Always use environment variables via `os.environ.get()`. Do not add fallback defaults unless absolutely necessary—assume environment variables are always properly set. Do not repeat the same `os.environ.get()` call multiple times—extract it once and reuse the variable.
+
+
 ## Architecture
 - **Source**: Python Simulation Lambda -> Aiven MySQL
 - **CDC / Streaming**: Debezium -> Aiven Kafka -> Avro (Karapace)
@@ -23,3 +29,8 @@ No FKs/Indexes in raw layer (integrity applied at Silver).
 ## Local Dev & Simulation
 The simulation lambda inserts data to the Aiven instance. Tested locally with AWS Lambda RIE via Docker.
 Env variables required: `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_DATABASE`, `MYSQL_SSL_CA`, `BATCH_SIZE`.
+
+## Architectural Decisions & Environment Strategy
+- **CDC & Kafka:** Direct connection to **Aiven Kafka** for both local testing and production. Debezium will connect to Aiven using JKS certificates mapped via Docker volumes. (No local Kafka cluster will be spun up).
+- **Ingestion Trigger:** The Ingestion Lambda will use standard **AWS Kafka Event Source Mapping** to automatically pull events from Aiven Kafka topics.
+- **Serving & UI:** Redis and Streamlit will run as local Docker containers via `docker-compose.yml` for testing. In production, Debezium, Redis, and Streamlit will be deployed to **ECS Fargate**.

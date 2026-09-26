@@ -12,10 +12,14 @@
     "topic.prefix": "incident_intelligence",
 
     "database.include.list": "incident_intelligence",
-    "table.include.list": "incident_intelligence.customers,incident_intelligence.agents,incident_intelligence.tickets",
+    "table.include.list": "incident_intelligence.tickets",
 
     "schema.history.internal.kafka.bootstrap.servers": "${env:KAFKA_BOOTSTRAP_SERVERS}",
     "schema.history.internal.kafka.topic": "schema-changes.incident_intelligence",
+    "topic.creation.enable": "true",
+    "topic.creation.default.replication.factor": "2",
+    "topic.creation.default.partitions": "1",
+    "topic.creation.default.cleanup.policy": "delete",
 
     "schema.history.internal.producer.security.protocol": "SSL",
     "schema.history.internal.producer.ssl.truststore.location": "/etc/kafka/secrets/kafka.truststore.jks",
@@ -36,12 +40,18 @@
     "database.ssl.truststore.password": "${env:MYSQL_SSL_TRUSTSTORE_PASSWORD}",
 
     "key.converter": "io.confluent.connect.avro.AvroConverter",
-    "key.converter.schema.registry.url": "${env:SCHEMA_REGISTRY_URL}",
-    "value.converter": "io.confluent.connect.avro.AvroConverter",
-    "value.converter.schema.registry.url": "${env:SCHEMA_REGISTRY_URL}",
+    "key.converter.schema.registry.url": "https://incidence-kafka-employeedata123.i.aivencloud.com:18096",
+    "key.converter.basic.auth.credentials.source": "USER_INFO",
+    "key.converter.basic.auth.user.info": "avnadmin:${env:SCHEMA_REGISTRY_PASSWORD}",
 
-    "include.schema.changes": "true",
-    "snapshot.mode": "initial",
+    "value.converter": "io.confluent.connect.avro.AvroConverter",
+    "value.converter.schema.registry.url": "https://incidence-kafka-employeedata123.i.aivencloud.com:18096",
+    "value.converter.basic.auth.credentials.source": "USER_INFO",
+    "value.converter.basic.auth.user.info": "avnadmin:${env:SCHEMA_REGISTRY_PASSWORD}",
+
+    "include.schema.changes": "false",
+    "snapshot.mode": "when_needed",
+    "snapshot.locking.mode": "none",
     "tombstones.on.delete": "true",
     "time.precision.mode": "connect",
     "decimal.handling.mode": "double"

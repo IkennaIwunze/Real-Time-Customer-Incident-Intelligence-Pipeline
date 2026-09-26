@@ -16,37 +16,17 @@ from config import AGENTS, CUSTOMERS, DB_CONFIG, MYSQL_SSL_CA
 
 logger = logging.getLogger(__name__)
 
-# ---------------------------------------------------------------------------
-# Raw DDL — no foreign keys, no check constraints, no indexes.
-# Transformations and integrity enforcement belong in the silver layer.
-# ---------------------------------------------------------------------------
-_DDL_CUSTOMERS = """
-CREATE TABLE IF NOT EXISTS customers (
-    customer_id    VARCHAR(32)  NOT NULL PRIMARY KEY,
-    customer_name  VARCHAR(100) NOT NULL,
-    customer_email VARCHAR(150) NOT NULL,
-    country        VARCHAR(60)  NOT NULL,
-    created_at     TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-    updated_at     TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
-                                ON UPDATE CURRENT_TIMESTAMP(3)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
-"""
 
-_DDL_AGENTS = """
-CREATE TABLE IF NOT EXISTS agents (
-    agent_id   VARCHAR(32)  NOT NULL PRIMARY KEY,
-    agent_name VARCHAR(100) NOT NULL,
-    created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-    updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
-                            ON UPDATE CURRENT_TIMESTAMP(3)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
-"""
 
 _DDL_TICKETS = """
 CREATE TABLE IF NOT EXISTS tickets (
     ticket_id             VARCHAR(32)  NOT NULL PRIMARY KEY,
     customer_id           VARCHAR(32)  NOT NULL,
+    customer_name         VARCHAR(100) NOT NULL,
+    customer_email        VARCHAR(255)  NOT NULL,
+    customer_country      VARCHAR(100)  NOT NULL,
     agent_id              VARCHAR(32)      NULL,
+    agent_name            VARCHAR(100)     NULL,
     ticket_subject        VARCHAR(255) NOT NULL,
     ticket_description    TEXT         NOT NULL,
     issue_category        VARCHAR(50)  NOT NULL,
@@ -76,46 +56,9 @@ def initialise_schema(conn: mysql.connector.MySQLConnection) -> None:
     """Create the three raw tables if they do not already exist."""
     cursor = conn.cursor()
     try:
-        for ddl in (_DDL_CUSTOMERS, _DDL_AGENTS, _DDL_TICKETS):
-            cursor.execute(ddl)
+        cursor.execute(_DDL_TICKETS)
         conn.commit()
         logger.info("Schema initialised.")
-    finally:
-        cursor.close()
-
-
-def seed_catalogs(conn: mysql.connector.MySQLConnection) -> None:
-    """
-    Upsert the static customer and agent catalogs.
-
-    Uses INSERT … ON DUPLICATE KEY UPDATE so repeated invocations are safe.
-    """
-    cursor = conn.cursor()
-    try:
-        cursor.executemany(
-            """
-            INSERT INTO customers (customer_id, customer_name, customer_email, country)
-            VALUES (%s, %s, %s, %s)
-            ON DUPLICATE KEY UPDATE
-                customer_name  = VALUES(customer_name),
-                customer_email = VALUES(customer_email),
-                country        = VALUES(country)
-            """,
-            CUSTOMERS,
-        )
-
-        cursor.executemany(
-            """
-            INSERT INTO agents (agent_id, agent_name)
-            VALUES (%s, %s)
-            ON DUPLICATE KEY UPDATE
-                agent_name = VALUES(agent_name)
-            """,
-            AGENTS,
-        )
-
-        conn.commit()
-        logger.info("Seeded %d customers and %d agents.", len(CUSTOMERS), len(AGENTS))
     finally:
         cursor.close()
 

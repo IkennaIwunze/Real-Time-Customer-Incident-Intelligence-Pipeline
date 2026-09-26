@@ -3,7 +3,9 @@ version: '3.8'
 services:
   # Debezium Connect - CDC from Aiven MySQL to Aiven Kafka
   debezium:
-    image: debezium/connect:2.5
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.debezium-connect
     container_name: debezium-connect
     ports:
       - "8083:8083"
@@ -56,6 +58,7 @@ services:
       KAFKA_KEYSTORE_PASSWORD: ${KAFKA_KEYSTORE_PASSWORD}
       KAFKA_KEY_PASSWORD: ${KAFKA_KEY_PASSWORD}
       SCHEMA_REGISTRY_URL: ${SCHEMA_REGISTRY_URL}
+      SCHEMA_REGISTRY_PASSWORD: ${SCHEMA_REGISTRY_PASSWORD}
 
       CONNECT_REST_ADVERTISED_HOST_NAME: debezium
       CONNECT_PLUGIN_PATH: /kafka/connect
@@ -63,8 +66,10 @@ services:
       # Environment variable substitution for connector configs
       CONNECT_CONFIG_PROVIDERS: env
       CONNECT_CONFIG_PROVIDERS_ENV_CLASS: org.apache.kafka.common.config.provider.EnvVarConfigProvider
+
+      CONNECT_OFFSET_STORAGE_PARTITIONS: 1
+      CONNECT_STATUS_STORAGE_PARTITIONS: 1
     volumes:
-      - ../debezium/connectors:/kafka/connect/debezium-connector-mysql
       - ../kafka_certs:/etc/kafka/secrets:ro
       - ../mysql_certs/mysql.truststore.jks:/kafka/connect/mysql.truststore.jks:ro
     networks:

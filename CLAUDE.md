@@ -21,10 +21,10 @@
 - `debezium/connectors/`: CDC JSON properties
 
 ## MySQL Schema (Raw)
-No FKs/Indexes in raw layer (integrity applied at Silver).
-- `customers`: 30 records, keys `CUST-XXXX`
-- `agents`: 10 records, keys `AGT-XXXX`
-- `tickets`: Incremental `TKT-XXXXXXXX`, 60% resolved / 40% open, realistic templates.
+Single-table raw layer: `tickets` stores all incident data in one denormalized table, including customer and agent attributes directly on each record.
+- `tickets`: Incremental `TKT-XXXXXXXX`, with embedded customer fields (`customer_id`, `customer_name`, `customer_email`, `customer_country`) and agent fields (`agent_id`, `agent_name`) alongside incident metadata.
+- Records are generated with realistic templates, 60% resolved / 40% open mix, and include priority, channel, category, submission, resolution, and status data.
+- No FKs/Indexes are enforced in the raw layer; integrity and relational normalization are applied downstream in Silver.
 
 ## Local Dev & Simulation
 The simulation lambda inserts data to the Aiven instance. Tested locally with AWS Lambda RIE via Docker.

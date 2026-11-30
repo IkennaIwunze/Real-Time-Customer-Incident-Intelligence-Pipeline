@@ -162,12 +162,9 @@ def handler(event, context):
             }
         }
 
-    except Exception as e:
+    except Exception:
         logger.exception("Error during ticket generation.")
-        return {
-            "statusCode": 500,
-            "body": {"error": str(e)}
-        }
+        raise
 
     finally:
         if conn and conn.is_connected():

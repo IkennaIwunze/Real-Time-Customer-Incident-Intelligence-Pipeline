@@ -1,0 +1,364 @@
+name: ci-cd
+
+# Pull requests: run unit tests only.
+# Pushes to main: run unit tests, then build, push and deploy whatever changed.
+# Manual run (workflow_dispatch): same as a push, but rebuilds and redeploys everything.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # lets the job assume the AWS role through GitHub OIDC (no stored AWS keys)
+
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  AWS_REGION: eu-west-1
+  ECS_CLUSTER: incident-intelligence
+  ECS_SERVICE: incident-intelligence-svc
+  ECS_TASK_FAMILY: incident-intelligence
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Unit tests, one job per component so each gets its own requirements
+  #    (the dashboard pins older numpy/pyarrow than the Lambdas).
+  #    EDIT the folders and test paths so they match your repo.
+  # ---------------------------------------------------------------------------
+  test:
+    name: test (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: simulation
+            src: lambdas/simulation
+            requirements: lambdas/simulation/requirements.txt
+            tests: tests/simulation
+          - name: ingestion
+            src: lambdas/ingestion
+            requirements: lambdas/ingestion/requirements.txt
+            tests: tests/ingestion
+          - name: aggregation
+            src: lambdas/aggregation
+            requirements: lambdas/aggregation/requirements.txt
+            tests: tests/aggregation
+          - name: serving
+            src: lambdas/serving
+            requirements: lambdas/serving/requirements.txt
+            tests: tests/serving
+          - name: dashboard
+            src: dashboard
+            requirements: dashboard/requirements.txt
+            tests: tests/dashboard
+    env:
+      # Dummy values so handlers that read settings at import time can load.
+      AWS_DEFAULT_REGION: eu-west-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      GOLD_BUCKET: test-bucket
+      GOLD_PREFIX: gold
+      REDIS_HOST: localhost
+      REDIS_PORT: "6379"
+      BRONZE_BUCKET: test-bucket
+      BRONZE_PREFIX: bronze
+      SCHEMA_REGISTRY_URL: http://localhost:8081
+      ATHENA_DATABASE: test_db
+      ATHENA_WORKGROUP: primary
+      ATHENA_RESULTS_BUCKET: test-bucket
+      TIMEOUT_SECONDS: "60"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: ${{ matrix.requirements }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r "${{ matrix.requirements }}" pytest
+          # Optional extra test-only packages (fakeredis, moto, ...), if you keep such a file.
+          if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi
+
+      - name: Run pytest
+        env:
+          PYTHONPATH: ${{ matrix.src }}
+          TEST_PATH: ${{ matrix.tests }}
+        run: |
+          set +e
+          pytest "$TEST_PATH" -v
+          code=$?
+          if [ "$code" -eq 5 ]; then
+            echo "::warning::No tests were collected for ${{ matrix.name }} ($TEST_PATH)"
+            exit 0
+          fi
+          exit "$code"
+
+  # ---------------------------------------------------------------------------
+  # 2. Lambda images: build, push to ECR, point the Lambda at the new image.
+  #    Only components whose folder or Dockerfile changed are rebuilt.
+  #    EDIT the Dockerfile paths, ECR repos and Lambda function names.
+  # ---------------------------------------------------------------------------
+  lambdas:
+    name: deploy lambda (${{ matrix.name }})
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: simulation
+            src: lambdas/simulation
+            dockerfile: docker/Dockerfile.simulation
+            repo: incident-intelligence/simulation
+            function: incident-simulation
+          - name: ingestion
+            src: lambdas/ingestion
+            dockerfile: docker/Dockerfile.ingestion
+            repo: incident-intelligence/ingestion
+            function: incident-ingestion
+          - name: aggregation
+            src: lambdas/aggregation
+            dockerfile: docker/Dockerfile.aggregation
+            repo: incident-intelligence/aggregation
+            function: incident-aggregation
+          - name: serving
+            src: lambdas/serving
+            dockerfile: docker/Dockerfile.serving
+            repo: incident-intelligence/serving
+            function: incident-serving
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check whether this component changed
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            changed:
+              - '${{ matrix.src }}/**'
+              - '${{ matrix.dockerfile }}'
+
+      - name: Decide
+        id: plan
+        env:
+          CHANGED: ${{ steps.filter.outputs.changed }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          if [ "$CHANGED" = "true" ] || [ "$FORCE" = "true" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "No changes in ${{ matrix.name }}, skipping." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Configure AWS credentials
+        if: steps.plan.outputs.build == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to ECR
+        if: steps.plan.outputs.build == 'true'
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-buildx-action@v3
+        if: steps.plan.outputs.build == 'true'
+
+      - name: Build and push image
+        if: steps.plan.outputs.build == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          push: true
+          # Lambda rejects images that carry extra attestation manifests.
+          provenance: false
+          sbom: false
+          tags: ${{ steps.ecr.outputs.registry }}/${{ matrix.repo }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+      - name: Point the Lambda at the new image
+        if: steps.plan.outputs.build == 'true'
+        env:
+          FUNCTION: ${{ matrix.function }}
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ matrix.repo }}:${{ github.sha }}
+        run: |
+          aws lambda update-function-code --function-name "$FUNCTION" --image-uri "$IMAGE" > /dev/null
+          aws lambda wait function-updated --function-name "$FUNCTION"
+          echo "Deployed \`$IMAGE\` to Lambda \`$FUNCTION\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  # 3. ECS images (Streamlit and Debezium share one task definition):
+  #    build what changed, register ONE new task definition revision with the
+  #    new image tags, and roll the service onto it.
+  #    Redis is a mirrored public image and is never rebuilt here.
+  # ---------------------------------------------------------------------------
+  ecs:
+    name: deploy ecs task
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check what changed
+        id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            streamlit:
+              - 'dashboard/**'
+              - 'docker/Dockerfile.streamlit'
+            debezium:
+              - 'docker/Dockerfile.debezium-connect'
+              - 'debezium/**'
+
+      - name: Decide what to build
+        id: plan
+        env:
+          STREAMLIT: ${{ steps.filter.outputs.streamlit }}
+          DEBEZIUM: ${{ steps.filter.outputs.debezium }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          if [ "$FORCE" = "true" ]; then
+            STREAMLIT=true
+            DEBEZIUM=true
+          fi
+          echo "streamlit=${STREAMLIT:-false}" >> "$GITHUB_OUTPUT"
+          echo "debezium=${DEBEZIUM:-false}" >> "$GITHUB_OUTPUT"
+          if [ "$STREAMLIT" = "true" ] || [ "$DEBEZIUM" = "true" ]; then
+            echo "any=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "any=false" >> "$GITHUB_OUTPUT"
+            echo "No ECS image changes, skipping." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Configure AWS credentials
+        if: steps.plan.outputs.any == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to ECR
+        if: steps.plan.outputs.any == 'true'
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-buildx-action@v3
+        if: steps.plan.outputs.any == 'true'
+
+      - name: Build and push Streamlit
+        if: steps.plan.outputs.streamlit == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.streamlit
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.ecr.outputs.registry }}/incident-intelligence/streamlit:${{ github.sha }}
+          cache-from: type=gha,scope=streamlit
+          cache-to: type=gha,mode=max,scope=streamlit
+
+      # The Debezium image bakes in your Kafka and MySQL certificates. They are
+      # not in git, so they come from two GitHub secrets (see the setup notes).
+      - name: Restore Debezium certificates
+        if: steps.plan.outputs.debezium == 'true'
+        env:
+          KAFKA_CERTS_B64: ${{ secrets.KAFKA_CERTS_B64 }}
+          MYSQL_TRUSTSTORE_B64: ${{ secrets.MYSQL_TRUSTSTORE_B64 }}
+        run: |
+          if [ -z "$KAFKA_CERTS_B64" ] || [ -z "$MYSQL_TRUSTSTORE_B64" ]; then
+            echo "::error::Secrets KAFKA_CERTS_B64 and MYSQL_TRUSTSTORE_B64 must both be set to build the Debezium image."
+            exit 1
+          fi
+          mkdir -p kafka_certs mysql_certs
+          echo "$KAFKA_CERTS_B64" | base64 -d | tar -xz -C kafka_certs
+          echo "$MYSQL_TRUSTSTORE_B64" | base64 -d > mysql_certs/mysql.truststore.jks
+
+      - name: Build and push Debezium
+        if: steps.plan.outputs.debezium == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.debezium-connect
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.ecr.outputs.registry }}/incident-intelligence/debezium:${{ github.sha }}
+          cache-from: type=gha,scope=debezium
+          cache-to: type=gha,mode=max,scope=debezium
+
+      - name: Register new task definition and roll the service
+        if: steps.plan.outputs.any == 'true'
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          BUILD_STREAMLIT: ${{ steps.plan.outputs.streamlit }}
+          BUILD_DEBEZIUM: ${{ steps.plan.outputs.debezium }}
+          SHA: ${{ github.sha }}
+        run: |
+          STREAMLIT_IMAGE=""
+          DEBEZIUM_IMAGE=""
+          if [ "$BUILD_STREAMLIT" = "true" ]; then
+            STREAMLIT_IMAGE="$REGISTRY/incident-intelligence/streamlit:$SHA"
+          fi
+          if [ "$BUILD_DEBEZIUM" = "true" ]; then
+            DEBEZIUM_IMAGE="$REGISTRY/incident-intelligence/debezium:$SHA"
+          fi
+
+          # Start from the latest ACTIVE revision so settings made in the console are kept.
+          aws ecs describe-task-definition \
+            --task-definition "$ECS_TASK_FAMILY" \
+            --query taskDefinition > taskdef.json
+
+          # Swap only the images that were rebuilt; drop the read-only fields.
+          jq --arg streamlit "$STREAMLIT_IMAGE" --arg debezium "$DEBEZIUM_IMAGE" '
+            del(.taskDefinitionArn, .revision, .status, .requiresAttributes,
+                .compatibilities, .registeredAt, .registeredBy, .deregisteredAt)
+            | .containerDefinitions |= map(
+                if .name == "streamlit" and $streamlit != "" then .image = $streamlit
+                elif .name == "debezium" and $debezium != "" then .image = $debezium
+                else . end)
+          ' taskdef.json > new-taskdef.json
+
+          NEW_ARN=$(aws ecs register-task-definition \
+            --cli-input-json file://new-taskdef.json \
+            --query taskDefinition.taskDefinitionArn --output text)
+          echo "Registered $NEW_ARN"
+
+          aws ecs update-service \
+            --cluster "$ECS_CLUSTER" \
+            --service "$ECS_SERVICE" \
+            --task-definition "$NEW_ARN" \
+            --force-new-deployment > /dev/null
+
+          # The service stops the old task before starting the new one (min healthy 0%),
+          # and Debezium needs a couple of minutes to boot, so allow time.
+          aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE"
+
+          echo "Deployed \`$NEW_ARN\` to service \`$ECS_SERVICE\`" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$STREAMLIT_IMAGE" ]; then
+            echo "- streamlit: \`$STREAMLIT_IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -n "$DEBEZIUM_IMAGE" ]; then
+            echo "- debezium: \`$DEBEZIUM_IMAGE\`" >> "$GITHUB_STEP_SUMMARY"
+          fi

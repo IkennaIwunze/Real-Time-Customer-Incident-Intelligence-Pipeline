@@ -23,9 +23,6 @@ import pandas as pd
 import redis
 import streamlit as st
 
-st.set_page_config(page_title="Incident Intelligence Dashboard", layout="wide")
-
-
 @st.cache_resource
 def get_redis() -> redis.Redis:
     return redis.Redis(
@@ -80,115 +77,124 @@ def format_kpi(name: str, value: str) -> str:
     return f"{text}h" if "hours" in name.lower() else text
 
 
-# --------------------------------------------------------------------------
-# Header and connection check
-# --------------------------------------------------------------------------
+def main() -> None:
+    st.set_page_config(page_title="Incident Intelligence Dashboard", layout="wide")
 
-st.title("Real-Time Customer Incident Intelligence")
+    # --------------------------------------------------------------------------
+    # Header and connection check
+    # --------------------------------------------------------------------------
 
-r = get_redis()
-try:
-    r.ping()
-except Exception as exc:
-    st.error(f"Failed to connect to Redis: {exc}")
-    st.stop()
+    st.title("Real-Time Customer Incident Intelligence")
 
-with st.sidebar:
-    st.button("Refresh data")  # any click reruns the script and re-reads Redis
-    st.caption("Streamlit does not poll. Click to reload the latest data from Redis.")
+    r = get_redis()
+    try:
+        r.ping()
+    except Exception as exc:
+        st.error(f"Failed to connect to Redis: {exc}")
+        st.stop()
 
-kpis = read_hash(r, "metrics:kpi")
-recent = read_json_list(r, "tickets:recent")
-priority = read_json_list(r, "tickets:priority_queue")
-status = read_hash(r, "analytics:status")
-category = read_hash(r, "analytics:category")
-channel = read_hash(r, "analytics:channel")
-country = read_hash(r, "analytics:country")
-last_updated = r.get("meta:last_updated")
+    with st.sidebar:
+        st.button("Refresh data")  # any click reruns the script and re-reads Redis
+        st.caption("Streamlit does not poll. Click to reload the latest data from Redis.")
 
-if not (kpis or recent or priority or status or category or channel or country):
-    st.warning("Redis has no dashboard data yet. Run the pipeline so the serving Lambda can fill it.")
-    st.stop()
+    kpis = read_hash(r, "metrics:kpi")
+    recent = read_json_list(r, "tickets:recent")
+    priority = read_json_list(r, "tickets:priority_queue")
+    status = read_hash(r, "analytics:status")
+    category = read_hash(r, "analytics:category")
+    channel = read_hash(r, "analytics:channel")
+    country = read_hash(r, "analytics:country")
+    last_updated = r.get("meta:last_updated")
 
-st.caption(f"Data as of {last_updated}" if last_updated else "Data timestamp unavailable")
+    if not (kpis or recent or priority or status or category or channel or country):
+        st.warning("Redis has no dashboard data yet. Run the pipeline so the serving Lambda can fill it.")
+        st.stop()
 
-# --------------------------------------------------------------------------
-# KPI tiles
-# --------------------------------------------------------------------------
+    st.caption(f"Data as of {last_updated}" if last_updated else "Data timestamp unavailable")
 
-if kpis:
-    columns = st.columns(min(len(kpis), 4))
-    for index, (name, value) in enumerate(kpis.items()):
-        label = name.replace("_", " ").title()
-        columns[index % len(columns)].metric(label, format_kpi(name, value))
+    # --------------------------------------------------------------------------
+    # KPI tiles
+    # --------------------------------------------------------------------------
 
-st.divider()
+    if kpis:
+        columns = st.columns(min(len(kpis), 4))
+        for index, (name, value) in enumerate(kpis.items()):
+            label = name.replace("_", " ").title()
+            columns[index % len(columns)].metric(label, format_kpi(name, value))
 
-# --------------------------------------------------------------------------
-# Tabs
-# --------------------------------------------------------------------------
+    st.divider()
 
-tab_overview, tab_priority, tab_analytics = st.tabs(["Overview", "Priority queue", "Analytics"])
+    # --------------------------------------------------------------------------
+    # Tabs
+    # --------------------------------------------------------------------------
 
-with tab_overview:
-    left, right = st.columns([2, 1])
-    with left:
-        st.subheader("Recent tickets")
-        if recent:
-            st.dataframe(pd.DataFrame(recent), use_container_width=True, hide_index=True)
+    tab_overview, tab_priority, tab_analytics = st.tabs(["Overview", "Priority queue", "Analytics"])
+
+    with tab_overview:
+        left, right = st.columns([2, 1])
+        with left:
+            st.subheader("Recent tickets")
+            if recent:
+                st.dataframe(pd.DataFrame(recent), use_container_width=True, hide_index=True)
+            else:
+                st.info("No recent tickets.")
+        with right:
+            st.subheader("Tickets by status")
+            if status:
+                st.bar_chart(counts_series(status))
+            else:
+                st.info("No status data.")
+
+    with tab_priority:
+        st.subheader("High-priority unresolved tickets")
+        if priority:
+            st.caption(f"{len(priority)} tickets")
+            st.dataframe(pd.DataFrame(priority), use_container_width=True, hide_index=True)
         else:
-            st.info("No recent tickets.")
-    with right:
-        st.subheader("Tickets by status")
-        if status:
-            st.bar_chart(counts_series(status))
-        else:
-            st.info("No status data.")
+            st.info("The priority queue is empty.")
 
-with tab_priority:
-    st.subheader("High-priority unresolved tickets")
-    if priority:
-        st.caption(f"{len(priority)} tickets")
-        st.dataframe(pd.DataFrame(priority), use_container_width=True, hide_index=True)
-    else:
-        st.info("The priority queue is empty.")
-
-with tab_analytics:
-    col_a, col_b = st.columns(2)
-    with col_a:
-        st.subheader("Tickets by category")
-        if category:
-            rows = []
-            for name, raw in category.items():
-                try:
-                    detail = json.loads(raw)
-                except json.JSONDecodeError:
-                    detail = {}
-                rows.append(
-                    {
-                        "category": name,
-                        "count": to_number(detail.get("count")),
-                        "avg_resolution_time_hours": to_number(detail.get("avg_resolution_time_hours")),
-                    }
+    with tab_analytics:
+        col_a, col_b = st.columns(2)
+        with col_a:
+            st.subheader("Tickets by category")
+            if category:
+                rows = []
+                for name, raw in category.items():
+                    try:
+                        detail = json.loads(raw)
+                    except json.JSONDecodeError:
+                        detail = {}
+                    rows.append(
+                        {
+                            "category": name,
+                            "count": to_number(detail.get("count")),
+                            "avg_resolution_time_hours": to_number(detail.get("avg_resolution_time_hours")),
+                        }
+                    )
+                frame = pd.DataFrame(rows)
+                frame["count"] = pd.to_numeric(frame["count"], errors="coerce")
+                frame["avg_resolution_time_hours"] = pd.to_numeric(
+                    frame["avg_resolution_time_hours"], errors="coerce"
                 )
-            frame = pd.DataFrame(rows)
-            frame["count"] = pd.to_numeric(frame["count"], errors="coerce")
-            frame["avg_resolution_time_hours"] = pd.to_numeric(
-                frame["avg_resolution_time_hours"], errors="coerce"
-            )
-            frame = frame.sort_values("count", ascending=False)
-            st.bar_chart(frame.set_index("category")["count"])
-            st.dataframe(frame, use_container_width=True, hide_index=True)
-        else:
-            st.info("No category data.")
-    with col_b:
-        st.subheader("Tickets by channel")
-        if channel:
-            st.bar_chart(counts_series(channel))
-        else:
-            st.info("No channel data.")
-        st.subheader("Tickets by country")
-        if country:
-            st.bar_chart(counts_series(country))
-        else:
-            st.info("No country data.")
+                frame = frame.sort_values("count", ascending=False)
+                st.bar_chart(frame.set_index("category")["count"])
+                st.dataframe(frame, use_container_width=True, hide_index=True)
+            else:
+                st.info("No category data.")
+        with col_b:
+            st.subheader("Tickets by channel")
+            if channel:
+                st.bar_chart(counts_series(channel))
+            else:
+                st.info("No channel data.")
+            st.subheader("Tickets by country")
+            if country:
+                st.bar_chart(counts_series(country))
+            else:
+                st.info("No country data.")
+
+
+# Streamlit runs this file as __main__. Importing it (as the tests do) only loads the
+# helper functions and does not try to reach Redis.
+if __name__ == "__main__":
+    main()

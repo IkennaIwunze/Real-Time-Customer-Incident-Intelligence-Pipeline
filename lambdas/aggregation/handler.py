@@ -303,10 +303,7 @@ def handler(event: Any, context: Any) -> Dict[str, Any]:
 
         merge_qid = _execute_query(merge_query, "MERGE_INTO")
         if not _wait_for_query(merge_qid, "MERGE_INTO"):
-            return {
-                "statusCode": 500,
-                "error": "MERGE INTO query failed",
-            }
+            raise RuntimeError("MERGE INTO query failed")
 
         logger.info("MERGE INTO completed successfully")
 
@@ -390,10 +387,7 @@ def handler(event: Any, context: Any) -> Dict[str, Any]:
         query_status = _wait_for_queries_parallel(query_ids)
         failed_queries = [name for name, success in query_status.items() if not success]
         if failed_queries:
-            return {
-                "statusCode": 500,
-                "error": f"Aggregation queries failed: {failed_queries}",
-            }
+            raise RuntimeError(f"Aggregation queries failed: {failed_queries}")
 
         logger.info("All 7 aggregation queries completed successfully")
 
@@ -430,8 +424,8 @@ def handler(event: Any, context: Any) -> Dict[str, Any]:
             "message": "Aggregation pipeline completed successfully",
             "gold_location": f"s3://{GOLD_BUCKET}/{gold_key}",
             "metrics": {
-                "total_tickets": int(dashboard_data["kpis"].get("total_tickets", 0)),
-                "open_tickets": int(dashboard_data["kpis"].get("open_tickets", 0)),
+                "total_tickets": int(dashboard_data["kpis"].get("total_tickets") or 0),
+                "open_tickets": int(dashboard_data["kpis"].get("open_tickets") or 0),
                 "recent_tickets_count": len(dashboard_data["recent_tickets"]),
                 "priority_queue_count": len(dashboard_data["priority_queue"]),
             },
@@ -439,7 +433,4 @@ def handler(event: Any, context: Any) -> Dict[str, Any]:
 
     except Exception as exc:
         logger.exception("Error during aggregation pipeline")
-        return {
-            "statusCode": 500,
-            "error": str(exc),
-        }
+        raise

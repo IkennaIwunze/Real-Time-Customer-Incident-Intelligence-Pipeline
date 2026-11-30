@@ -9,6 +9,7 @@ files to S3.
 """
 
 import base64
+import binascii
 import io
 import json
 import logging
@@ -147,12 +148,15 @@ def _decode_payload(raw_value: Any) -> Dict[str, Any]:
             return json.loads(text)
         except json.JSONDecodeError:
             try:
-                decoded = base64.b64decode(text)
-                avro_decoded = _decode_avro_record(decoded)
-                if avro_decoded:
-                    return avro_decoded
-            except Exception:
-                logger.exception("Avro decode failed for Kafka value")
+                decoded = base64.b64decode(text, validate=True)
+            except (binascii.Error, ValueError):
+                logger.warning("Unable to decode Kafka value as JSON or base64: %s", raw_value)
+                return {}
+            # Not wrapped in try/except on purpose: a Schema Registry outage or a corrupt
+            # Avro body must fail the batch so Lambda retries it, not skip the record.
+            avro_decoded = _decode_avro_record(decoded)
+            if avro_decoded:
+                return avro_decoded
             logger.warning("Unable to decode Kafka value as JSON or Avro: %s", raw_value)
             return {}
 
@@ -261,7 +265,4 @@ def handler(event: Any, context: Any) -> Dict[str, Any]:
 
     except Exception as exc:
         logger.exception("Error while ingesting Kafka records")
-        return {
-            "statusCode": 500,
-            "error": str(exc),
-        }
+        raise

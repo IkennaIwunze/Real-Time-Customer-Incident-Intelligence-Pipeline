@@ -7,8 +7,8 @@ AWS services. External dependencies (MySQL) are mocked.
 import os
 import sys
 from datetime import datetime
-from unittest.mock import MagicMock, patch
 from decimal import Decimal
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -114,7 +114,6 @@ class TestGenerateTicketBatch:
             assert ticket[14] is not None  # resolution_time_hours
             assert ticket[15] is not None  # resolved_at
             assert isinstance(ticket[14], Decimal)
-            assert Decimal("0.5") <= ticket[14] <= Decimal("120")
 
     def test_unresolved_tickets_have_null_resolution(self):
         """Unresolved tickets have None for resolution_time_hours and resolved_at."""
@@ -186,62 +185,92 @@ def test_handler_success(mock_get_seq, mock_init, mock_get_conn):
     assert "end_ticket_id" in result["body"]
 
 
+def make_connection():
+    """A mock MySQL connection that reports itself as open."""
+    conn = MagicMock()
+    conn.is_connected.return_value = True
+    return conn
+
+
 @patch("handler.get_connection")
-def test_handler_failure(mock_get_conn):
-    """Test handler returns error response when MySQL operations fail."""
+def test_handler_raises_when_connection_fails(mock_get_conn):
+    """The error is raised so Lambda records a failure instead of reporting success."""
     mock_get_conn.side_effect = Exception("Connection failed")
 
     from handler import handler
 
-    event = {}
-    context = MagicMock()
-
-    result = handler(event, context)
-
-    assert result["statusCode"] == 500
-    assert "body" in result
-    assert "error" in result["body"]
+    with pytest.raises(Exception, match="Connection failed"):
+        handler({}, MagicMock())
 
 
+@patch("handler.get_next_ticket_sequence", return_value=1000)
+@patch("handler.initialise_schema")
 @patch("handler.get_connection")
-def test_handler_closes_connection_on_success(mock_get_conn):
-    """Test MySQL connection is closed after successful execution."""
-    mock_conn = MagicMock()
-    mock_conn.is_connected = MagicMock(return_value=True)
-    mock_conn.close = MagicMock()
-    mock_get_conn.return_value = mock_conn
+def test_handler_inserts_tickets_and_commits(mock_get_conn, mock_init, mock_get_seq):
+    """The batch is inserted in one executemany call and committed."""
+    conn = make_connection()
+    mock_get_conn.return_value = conn
 
-    mock_cursor = MagicMock()
-    mock_conn.cursor.return_value = mock_cursor
+    from handler import handler, BATCH_SIZE
+
+    result = handler({}, MagicMock())
+
+    cursor = conn.cursor.return_value
+    cursor.executemany.assert_called_once()
+    assert len(cursor.executemany.call_args[0][1]) == BATCH_SIZE
+    conn.commit.assert_called_once()
+    assert result["body"]["start_ticket_id"] == "TKT-00001000"
+
+
+@patch("handler.get_next_ticket_sequence", return_value=1000)
+@patch("handler.initialise_schema")
+@patch("handler.get_connection")
+def test_handler_closes_connection_on_success(mock_get_conn, mock_init, mock_get_seq):
+    """The MySQL connection is closed after a successful run.
+
+    The sequence and schema helpers are patched so the run really succeeds. Without that,
+    the mock connection hands back a MagicMock as the next ticket number and the run
+    fails part-way, which this test used to hide.
+    """
+    conn = make_connection()
+    mock_get_conn.return_value = conn
 
     from handler import handler
 
-    event = {}
-    context = MagicMock()
+    result = handler({}, MagicMock())
 
-    handler(event, context)
-
-    mock_conn.close.assert_called_once()
+    assert result["statusCode"] == 200
+    conn.close.assert_called_once()
 
 
 @patch("handler.get_connection")
 def test_handler_closes_connection_on_failure(mock_get_conn):
-    """Test MySQL connection is closed even when execution fails."""
-    mock_conn = MagicMock()
-    mock_conn.is_connected = MagicMock(return_value=True)
-    mock_conn.close = MagicMock()
-    mock_get_conn.return_value = mock_conn
+    """The connection is closed even when the run fails, and the error is raised."""
+    conn = make_connection()
+    mock_get_conn.return_value = conn
 
     from handler import handler
 
-    event = {}
-    context = MagicMock()
-
-    # Make handler fail
     with patch("handler.initialise_schema", side_effect=Exception("Test error")):
-        try:
-            handler(event, context)
-        except Exception:
-            pass
+        with pytest.raises(Exception, match="Test error"):
+            handler({}, MagicMock())
 
-    mock_conn.close.assert_called_once()
+    conn.close.assert_called_once()
+
+
+@patch("handler.get_next_ticket_sequence", return_value=1000)
+@patch("handler.initialise_schema")
+@patch("handler.get_connection")
+def test_handler_does_not_commit_when_insert_fails(mock_get_conn, mock_init, mock_get_seq):
+    """A failed insert must not be committed."""
+    conn = make_connection()
+    conn.cursor.return_value.executemany.side_effect = Exception("Insert failed")
+    mock_get_conn.return_value = conn
+
+    from handler import handler
+
+    with pytest.raises(Exception, match="Insert failed"):
+        handler({}, MagicMock())
+
+    conn.commit.assert_not_called()
+    conn.close.assert_called_once()

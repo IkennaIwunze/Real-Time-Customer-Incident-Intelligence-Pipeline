@@ -9,7 +9,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write # lets the job assume the AWS role through GitHub OIDC (no stored AWS keys)
 
 concurrency:
   group: ci-cd-${{ github.ref }}
@@ -18,7 +17,7 @@ concurrency:
 env:
   AWS_REGION: eu-west-1
   ECS_CLUSTER: incident-intelligence
-  ECS_SERVICE: incident-intelligence-svc
+  ECS_SERVICE: incident-intelligence-svc2
   ECS_TASK_FAMILY: incident-intelligence
 
 jobs:
@@ -114,26 +113,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: simulation
-            src: lambdas/simulation
-            dockerfile: docker/Dockerfile.simulation
-            repo: incident-intelligence/simulation
-            function: incident-simulation
           - name: ingestion
             src: lambdas/ingestion
             dockerfile: docker/Dockerfile.ingestion
             repo: incident-intelligence/ingestion
-            function: incident-ingestion
+            function: incident-intelligence-ingestion
           - name: aggregation
             src: lambdas/aggregation
             dockerfile: docker/Dockerfile.aggregation
             repo: incident-intelligence/aggregation
-            function: incident-aggregation
+            function: incident-intelligence-aggregation
           - name: serving
             src: lambdas/serving
             dockerfile: docker/Dockerfile.serving
             repo: incident-intelligence/serving
-            function: incident-serving
+            function: incident-intelligence-serving
     steps:
       - uses: actions/checkout@v4
         with:
@@ -165,7 +159,8 @@ jobs:
         if: steps.plan.outputs.build == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Log in to ECR
@@ -253,7 +248,8 @@ jobs:
         if: steps.plan.outputs.any == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Log in to ECR

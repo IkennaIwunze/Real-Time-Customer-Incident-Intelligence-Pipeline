@@ -145,3 +145,4 @@ dump.rdb
 ca.pem
 kafka_certs/
 mysql_certs/
+kafka_certs.tgz

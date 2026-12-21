@@ -251,14 +251,15 @@ The trade-off is that an Avro message cannot be read by eye. You need the schema
 .
 ├── .github/workflows/ci-cd.yml    Test, build and deploy workflow
 ├── dashboard/                     Streamlit app and its requirements
+├── data/                          Local storage (raw, bronze, silver)
 ├── debezium/connectors/           Debezium connector definition
 ├── docker/                        Dockerfiles for each image and the local compose file
 ├── lambdas/
 │   ├── simulation/                Creates fake tickets in MySQL
 │   ├── ingestion/                 Kafka to S3 bronze (Parquet)
 │   ├── aggregation/               Bronze to silver to gold
-│   └── serving/                   Gold JSON to Redis
-└── tests/                         One folder of unit tests per component
+│   ├── serving/                   Gold JSON to Redis
+└── tests/                         Unit tests per component (simulation, ingestion, aggregation, serving, dashboard)
 ```
 
 ## Contributing
